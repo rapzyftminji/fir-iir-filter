@@ -1,0 +1,730 @@
+unit Unit2;
+
+interface
+
+uses
+  Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics,
+  Vcl.Controls, Vcl.Forms, Vcl.Dialogs, VclTee.TeeGDIPlus, VCLTee.TeEngine,
+  VCLTee.Series, Vcl.ExtCtrls, VCLTee.TeeProcs, VCLTee.Chart, Vcl.StdCtrls, Math,
+  Vcl.ComCtrls, Vcl.Buttons, System.UITypes;
+
+type
+  TForm2 = class(TForm)
+    OpenDialog1: TOpenDialog;
+    PageControl1: TPageControl;
+    TabSheet1: TTabSheet;
+    TabSheet2: TTabSheet;
+    TabSheet3: TTabSheet;
+    Button1: TButton;
+    Chart1: TChart;
+    Series1: TLineSeries;
+    Edit1: TEdit;
+    StaticText1: TStaticText;
+    Button3: TButton;
+    Chart3: TChart;
+    Series3: TLineSeries;
+    Chart2: TChart;
+    Series2: TLineSeries;
+    Button2: TButton;
+    Chart5: TChart;
+    Series5: TLineSeries;
+    Button4: TButton;
+    Edit2: TEdit;
+    Edit3: TEdit;
+    StaticText3: TStaticText;
+    StaticText4: TStaticText;
+    Chart9: TChart;
+    Series10: TLineSeries;
+    Button9: TButton;
+    Chart10: TChart;
+    Chart11: TChart;
+    Chart12: TChart;
+    Series11: TLineSeries;
+    Series12: TLineSeries;
+    Series13: TLineSeries;
+    Chart13: TChart;
+    Series14: TLineSeries;
+    Series15: TLineSeries;
+    Series16: TLineSeries;
+    Button10: TButton;
+    BitBtn1: TBitBtn;
+    BitBtn2: TBitBtn;
+    BitBtn3: TBitBtn;
+    RadioGroup1: TRadioGroup;
+    Label1: TLabel;
+    Edit4: TEdit;
+    Chart4: TChart;
+    Series4: TLineSeries;
+    RadioGroup2: TRadioGroup;
+    Chart6: TChart;
+    Series6: TLineSeries;
+    Edit5: TEdit;
+    Label2: TLabel;
+    Series7: TLineSeries;
+    Series8: TLineSeries;
+    procedure Button1Click(Sender: TObject);
+    procedure Button2Click(Sender: TObject);
+    procedure DFTAnalysis(const ecg: TArray<Extended>; out real_dft, imaj_dft, mag_dft: TArray<Extended>);
+    procedure DCRemoval(const ecg: TArray<Extended>; out removedDC: TArray<Extended>);
+    procedure ZeroPadded(const source_beat: TArray<Extended>; startTime_s, endTime_s: Extended; out padded_segment: TArray<Extended>);
+    procedure FormCreate(Sender: TObject);
+    procedure Button3Click(Sender: TObject);
+    procedure Button4Click(Sender: TObject);
+    procedure Button9Click(Sender: TObject);
+    procedure Button10Click(Sender: TObject);
+    procedure RadioGroup1Click(Sender: TObject);
+    procedure RadioGroup2Click(Sender: TObject);
+  private
+  public
+  end;
+
+var
+  Form2: TForm2;
+  fs : Integer;
+  raw_data : TArray<Extended>;
+  ecg_data : TArray<Extended>;
+  time_data : TArray<Extended>;
+  in_lpf : TArray<Extended>;
+  lpf_data: TArray<Extended>;
+  hpf_data : TArray<Extended>;
+  bpf_data : TArray<Extended>;
+  bsf_data : TArray<Extended>;
+  lpf_fir : TArray<Extended>;
+  hpf_fir : TArray<Extended>;
+  bpf_fir : TArray<Extended>;
+  bsf_fir : TArray<Extended>;
+  real_dft, imaj_dft, mag_dft : TArray<Extended>;
+  p_wave_signal: TArray<Extended>;
+  qrs_complex_signal: TArray<Extended>;
+  t_wave_signal: TArray<Extended>;
+  one_beat_view_data: TArray<Extended>;
+  num1, num2, num3, num4: array [-1000..1000] of extended;
+  denum1, denum2, denum3, denum4: array [-1000..1000] of extended;
+  mag1, mag2, mag3, mag4: array [-1000..1000] of extended;
+
+implementation
+
+{$R *.dfm}
+
+procedure TForm2.FormCreate(Sender: TObject);
+begin
+  Edit1.text := '0';
+  Edit2.text := '0';
+  Edit3.text := '0';
+  Edit4.text := '0';
+  Edit5.text := '0';
+end;
+
+procedure TForm2.Button10Click(Sender: TObject);
+var
+  i, N: Integer;
+  local_real, local_imaj, local_mag: TArray<Extended>;
+  normalized_mag: Extended;
+begin
+  Series14.Clear;
+  Series15.Clear;
+  Series16.Clear;
+
+  N := Length(p_wave_signal);
+  if N > 0 then
+  begin
+    DFTAnalysis(p_wave_signal, local_real, local_imaj, local_mag);
+    for i := 0 to N div 2 - 1 do
+    begin
+      Series14.AddXY(i * fs / N, local_mag[i]);
+    end;
+  end;
+
+  N := Length(qrs_complex_signal);
+  if N > 0 then
+  begin
+    DFTAnalysis(qrs_complex_signal, local_real, local_imaj, local_mag);
+    for i := 0 to N div 2 - 1 do
+    begin
+      Series15.AddXY(i * fs / N, local_mag[i]);
+    end;
+  end;
+
+  N := Length(t_wave_signal);
+  if N > 0 then
+  begin
+    DFTAnalysis(t_wave_signal, local_real, local_imaj, local_mag);
+    for i := 0 to N div 2 - 1 do
+    begin
+      Series16.AddXY(i * fs / N, local_mag[i]);
+    end;
+  end;
+end;
+
+procedure TForm2.Button1Click(Sender: TObject);
+var
+  i: Integer;
+  line: string;
+  columns: TArray<string>;
+  oldFormatSettings: TFormatSettings;
+  Data: TextFile;
+begin
+  SetLength(time_data, 0);
+  SetLength(raw_data, 0);
+  if OpenDialog1.Execute then
+  begin
+    AssignFile(Data, OpenDialog1.FileName);
+    Reset(Data);
+    oldFormatSettings := FormatSettings;
+    FormatSettings.DecimalSeparator := '.';
+    try
+      while not Eof(Data) do
+      begin
+        ReadLn(Data, line);
+        if line.Trim = '' then
+        begin
+          Continue;
+        end;
+        columns := line.Trim.Split([' ', #9], TStringSplitOptions.ExcludeEmpty);
+        if Length(columns) < 2 then
+        begin
+          Continue;
+        end;
+        try
+          SetLength(time_data, Length(time_data) + 1);
+          SetLength(raw_data, Length(raw_data) + 1);
+          time_data[High(time_data)] := StrToFloat(columns[0], FormatSettings);
+          raw_data[High(raw_data)] := StrToFloat(columns[1], FormatSettings);
+        except
+          on E: Exception do
+          begin
+            ShowMessage('Error parsing line: ' + line + #13#10 + E.Message);
+          end;
+        end;
+      end;
+    finally
+      FormatSettings := oldFormatSettings;
+      CloseFile(Data);
+    end;
+    DCRemoval(raw_data, ecg_data);
+  end;
+  Series1.Clear;
+  Series5.Clear;
+  for i := 0 to Length(raw_data) - 1 do
+  begin
+    Series1.AddXY(time_data[i], raw_data[i]);
+    Series5.AddXY(time_data[i], raw_data[i]);
+    Series7.AddXY(time_data[i], ecg_data[i]);
+    Series8.AddXY(time_data[i], ecg_data[i]);
+  end;
+end;
+
+procedure TForm2.DFTAnalysis(const ecg: TArray<Extended>; out real_dft, imaj_dft, mag_dft: TArray<Extended>);
+var
+  n, k, sampleCount: Integer;
+  angle, s_real, s_imaj: Extended;
+begin
+  sampleCount := Length(ecg);
+  SetLength(real_dft, sampleCount);
+  SetLength(imaj_dft, sampleCount);
+  SetLength(mag_dft, sampleCount);
+
+  for k := 0 to sampleCount - 1 do
+  begin
+    s_real := 0;
+    s_imaj := 0;
+    for n := 0 to sampleCount - 1 do
+    begin
+      angle := 2 * Pi * k * n / sampleCount;
+      s_real := s_real + ecg[n] * Cos(angle);
+      s_imaj := s_imaj - ecg[n] * Sin(angle);
+    end;
+    real_dft[k] := s_real;
+    imaj_dft[k] := s_imaj;
+    mag_dft[k] := Sqrt(Sqr(s_real) + Sqr(s_imaj));
+  end;
+end;
+
+procedure TForm2.DCRemoval(const ecg: TArray<Extended>; out removedDC: TArray<Extended>);
+var
+  n, sampleCount: Integer;
+  dc: Extended;
+begin
+  sampleCount := Length(ecg);
+  if sampleCount = 0 then
+  begin
+    SetLength(removedDC, 0);
+    Exit;
+  end;
+  SetLength(removedDC, sampleCount);
+  dc := 0;
+  for n := 0 to sampleCount - 1 do
+  begin
+    dc := dc + ecg[n];
+  end;
+  dc := dc / sampleCount;
+  for n := 0 to sampleCount - 1 do
+  begin
+    removedDC[n] := ecg[n] - dc;
+  end;
+end;
+
+procedure TForm2.Button2Click(Sender: TObject);
+var
+  i, sampleCount: Integer;
+  normalized_mag : Extended;
+begin
+  fs := 360;
+  sampleCount := Length(raw_data);
+  if sampleCount = 0 then
+  begin
+    Exit;
+  end;
+  Series2.Clear;
+  Series4.Clear;
+  DFTAnalysis(ecg_data, real_dft, imaj_dft, mag_dft);
+  for i := 0 to sampleCount div 2 - 1 do
+  begin
+    normalized_mag := mag_dft[i] / sampleCount;
+    Series2.AddXY(i * fs / sampleCount, normalized_mag);
+    Series4.AddXY(i * fs / sampleCount, normalized_mag);
+  end;
+end;
+
+procedure TForm2.Button3Click(Sender: TObject);
+var
+  n, sampleCount: Integer;
+  Ts : Extended;
+  fcl, fch, Wcl, Wpl_prewarped, Wch, Wph_prewarped: Extended;
+  f_center, f_bandwidth, K, C: Extended;
+  b0, b1, b2, a0, a1, a2, norm: Extended;
+begin
+  fs := 360;
+
+  sampleCount := Length(raw_data);
+  SetLength(in_lpf, sampleCount);
+  SetLength(lpf_data, sampleCount);
+  SetLength(hpf_data, sampleCount);
+  SetLength(bpf_data, sampleCount);
+  SetLength(bsf_data, sampleCount);
+
+  fcl := StrToFloat(Edit1.Text);
+  fch := StrToFloat(Edit4.Text);
+
+  Ts := 1 / fs;
+  Wcl := 2 * Pi * fcl;
+  Wpl_prewarped := (2 / Ts) * Tan(Wcl * Ts / 2);
+  Wch := 2 * Pi * fch;
+  Wph_prewarped := (2 / Ts) * Tan(Wch * Ts / 2);
+
+  case RadioGroup1.ItemIndex of
+    0:
+    begin
+      lpf_data[0] := ecg_data[0];
+      for n := 1 to sampleCount - 1 do
+      begin
+        lpf_data[n] := ((2 / Ts - Wpl_prewarped) / (2 / Ts + Wpl_prewarped) * lpf_data[n - 1]) +
+                       (Wpl_prewarped / (2 / Ts + Wpl_prewarped) * (ecg_data[n] + ecg_data[n - 1]));
+      end;
+
+      Series3.Clear;
+      for n := 0 to sampleCount - 1 do
+      begin
+        Series3.AddXY(n / fs, lpf_data[n]);
+      end;
+    end;
+
+    1:
+    begin
+      hpf_data[0] := ecg_data[0];
+      for n := 1 to sampleCount - 1 do
+      begin
+        hpf_data[n] := ((2 / Ts) / (Wph_prewarped + 2 / Ts)) * (ecg_data[n] - ecg_data[n - 1])
+                      - ((Wph_prewarped - 2 / Ts) / (Wph_prewarped + 2 / Ts)) * hpf_data[n - 1];
+      end;
+
+      Series3.Clear;
+      for n := 0 to sampleCount - 1 do
+      begin
+        Series3.AddXY(n / fs, hpf_data[n]);
+      end;
+    end;
+
+    2:
+    begin
+      hpf_data[0] := ecg_data[0];
+      for n := 1 to sampleCount - 1 do
+      begin
+        hpf_data[n] := ((2 / Ts) / (Wpl_prewarped + 2 / Ts)) * (ecg_data[n] - ecg_data[n - 1])
+                      - ((Wpl_prewarped - 2 / Ts) / (Wpl_prewarped + 2 / Ts)) * hpf_data[n - 1];
+      end;
+
+      bpf_data[0] := hpf_data[0];
+      for n := 1 to sampleCount - 1 do
+      begin
+        bpf_data[n] := ((2 / Ts - Wph_prewarped) / (2 / Ts + Wph_prewarped) * bpf_data[n - 1]) +
+                       (Wph_prewarped / (2 / Ts + Wph_prewarped) * (hpf_data[n] + hpf_data[n - 1]));
+      end;
+
+      Series3.Clear;
+      for n := 0 to sampleCount - 1 do
+      begin
+        Series3.AddXY(n / fs, bpf_data[n]);
+      end;
+    end;
+    3:
+    begin
+      f_center := (fcl + fch) / 2.0;
+      f_bandwidth := fch - fcl;
+      C := Cos(2 * Pi * f_center / fs);
+      K := Tan(Pi * f_bandwidth / fs);
+      b0 := 1; b1 := -2 * C; b2 := 1;
+      a0 := 1 + K; a1 := -2 * C; a2 := 1 - K;
+      norm := a0;
+      b0 := b0 / norm; b1 := b1 / norm; b2 := b2 / norm;
+      a1 := a1 / norm; a2 := a2 / norm;
+
+      if sampleCount > 0 then
+      begin
+        bsf_data[0] := b0 * ecg_data[0];
+      end;
+      if sampleCount > 1 then
+      begin
+        bsf_data[1] := b0 * ecg_data[1] + b1 * ecg_data[0] - a1 * bsf_data[0];
+      end;
+
+      for n := 2 to sampleCount - 1 do
+      begin
+        bsf_data[n] := b0 * ecg_data[n] + b1 * ecg_data[n-1] + b2 * ecg_data[n-2]
+                       - a1 * bsf_data[n-1] - a2 * bsf_data[n-2];
+      end;
+
+      Series3.Clear;
+      for n := 0 to sampleCount - 1 do
+      begin
+        Series3.AddXY(n / fs, bsf_data[n]);
+      end;
+    end;
+  end;
+end;
+
+procedure TForm2.Button4Click(Sender: TObject);
+var
+  fcl, fch : Extended;
+  i, j, M, orde, sampleCount: Integer;
+  Wcl, Wch : Extended;
+  h_windowed: Extended;
+  h_i: array [-1000..1000] of Extended;
+  forward_filtering: TArray<Extended>;
+  backward_filtering: TArray<Extended>;
+  target_array: TArray<Extended>;
+  h_sum, h_mean: Extended;
+begin
+  fs := 360;
+  sampleCount := Length(raw_data);
+
+  fcl := StrToFloat(Edit2.Text);
+  fch := StrToFloat(Edit3.Text);
+  orde := StrToInt(Edit5.Text);
+
+  if not Odd(orde) then
+  begin
+    orde := orde + 1;
+  end;
+  M := (orde - 1) div 2;
+
+  Wcl := (2 * Pi * fcl) / fs;
+  Wch := (2 * Pi * fch) / fs;
+  SetLength(forward_filtering, sampleCount);
+  SetLength(backward_filtering, sampleCount);
+
+  case RadioGroup2.ItemIndex of
+    0:
+    begin
+      for i := -M to M do
+      begin
+        if i = 0 then
+        begin
+          h_i[i] := Wcl / Pi;
+        end
+        else
+        begin
+          h_i[i] := Sin(Wcl * i) / (i * Pi);
+        end;
+        h_windowed := 0.54 + 0.46 * Cos((i * Pi) / M);
+        h_i[i] := h_i[i] * h_windowed;
+      end;
+      SetLength(lpf_fir, 0);
+      target_array := lpf_fir;
+    end;
+
+    1:
+    begin
+      for i := -M to M do
+      begin
+        if i = 0 then
+        begin
+          h_i[i] := (Pi - Wch) / Pi;
+        end
+        else
+        begin
+          h_i[i] := -(Sin(Wch * i) / (i * Pi));
+        end;
+        h_windowed := 0.54 + 0.46 * Cos((i * Pi) / M);
+        h_i[i] := h_i[i] * h_windowed;
+      end;
+      SetLength(hpf_fir, 0);
+      target_array := hpf_fir;
+    end;
+
+    2:
+    begin
+      for i := -M to M do
+      begin
+        if i = 0 then
+        begin
+          h_i[i] := (Wch - Wcl) / Pi;
+        end
+        else
+        begin
+          h_i[i] := (Sin(Wch * i) / (i * Pi)) - (Sin(Wcl * i) / (i * Pi));
+        end;
+        h_windowed := 0.54 + 0.46 * Cos((i * Pi) / M);
+        h_i[i] := h_i[i] * h_windowed;
+      end;
+      SetLength(bpf_fir, 0);
+      target_array := bpf_fir;
+    end;
+
+    3:
+    begin
+      for i := -M to M do
+      begin
+        if i = 0 then
+        begin
+          h_i[i] := (Pi - Wch + Wcl) / Pi;
+        end
+        else
+        begin
+          h_i[i] := (-(Sin(Wch * i) / (i * Pi))) + (Sin(Wcl * i) / (i * Pi));
+        end;
+        h_windowed := 0.54 + 0.46 * Cos((i * Pi) / M);
+        h_i[i] := h_i[i] * h_windowed;
+      end;
+      SetLength(bsf_fir, 0);
+      target_array := bsf_fir;
+    end;
+  else
+    Exit;
+  end;
+
+  if (RadioGroup2.ItemIndex > 0) and (RadioGroup2.ItemIndex < 3) and (orde > 0) then
+  begin
+    h_sum := 0;
+    for i := -M to M do
+    begin
+      h_sum := h_sum + h_i[i];
+    end;
+
+    h_mean := h_sum / orde;
+
+    for i := -M to M do
+    begin
+      h_i[i] := h_i[i] - h_mean;
+    end;
+  end;
+
+  for i := 0 to sampleCount - 1 do
+  begin
+    forward_filtering[i] := 0;
+    for j := 0 to orde - 1 do
+    begin
+      if (i - j >= 0) then
+      begin
+        forward_filtering[i] := forward_filtering[i] + ecg_data[i - j] * h_i[j - M];
+      end;
+    end;
+  end;
+
+  SetLength(target_array, sampleCount);
+  for i := 0 to sampleCount - 1 do
+  begin
+    backward_filtering[i] := 0;
+    for j := 0 to orde - 1 do
+    begin
+      if (i + j < sampleCount) then
+      begin
+        backward_filtering[i] := backward_filtering[i] + forward_filtering[i + j] * h_i[j - M];
+      end;
+    end;
+    target_array[i] := backward_filtering[i];
+  end;
+
+  Series6.Clear;
+  for i := 0 to sampleCount - 1 do
+  begin
+    Series6.AddXY(i / fs, target_array[i]);
+  end;
+end;
+
+procedure TForm2.Button9Click(Sender: TObject);
+var
+  i, r_peak_index, sampleCount: Integer;
+  beat_start_index, beat_end_index: Integer;
+  r_local_index: Integer;
+  max_val: Extended;
+  window_before, window_after: Integer;
+  search_start, search_end: Integer;
+  source_data: TArray<Extended>;
+  main_beat_start_time: Extended;
+  plot_time: Extended;
+  P_START_S, P_END_S: Extended;
+  QRS_START_S, QRS_END_S: Extended;
+  T_START_S, T_END_S: Extended;
+begin
+  fs := 360;
+
+  SetLength(source_data, 0);
+  source_data := raw_data;
+//  source_data := ecg_data;
+
+  sampleCount := Length(source_data);
+  r_peak_index := -1;
+  max_val := -Infinity;
+  search_start := sampleCount div 4;
+  search_end := sampleCount * 3 div 4;
+  for i := search_start to search_end do
+  begin
+    if source_data[i] > max_val then
+    begin
+      max_val := source_data[i];
+      r_peak_index := i;
+    end;
+  end;
+
+  window_before := Round(0.4 * fs);
+  window_after := Round(0.6 * fs);
+  beat_start_index := r_peak_index - window_before;
+  beat_end_index := r_peak_index + window_after;
+  if beat_start_index < 0 then
+  begin
+    beat_start_index := 0;
+  end;
+  if beat_end_index >= sampleCount then
+  begin
+    beat_end_index := sampleCount - 1;
+  end;
+
+  SetLength(one_beat_view_data, beat_end_index - beat_start_index + 1);
+  for i := 0 to Length(one_beat_view_data) - 1 do
+  begin
+    one_beat_view_data[i] := source_data[beat_start_index + i];
+  end;
+
+  r_local_index := r_peak_index - beat_start_index;
+
+//  P_START_S := (r_local_index / fs) - 0.4;
+//  P_END_S   := (r_local_index / fs) - 0.09;
+//  QRS_START_S := (r_local_index / fs) - 0.05;
+//  QRS_END_S   := (r_local_index / fs) + 0.2;
+//  T_START_S := (r_local_index / fs) + 0.3;
+//  T_END_S   := (r_local_index / fs) + 0.50;
+
+  P_START_S := (r_local_index / fs) - 0.4;
+  P_END_S   := (r_local_index / fs) - 0.07;
+  QRS_START_S := (r_local_index / fs) - 0.08;
+  QRS_END_S   := (r_local_index / fs) + 0.05;
+  T_START_S := (r_local_index / fs) + 0.1;
+  T_END_S   := (r_local_index / fs) + 0.70;
+
+  ZeroPadded(one_beat_view_data, P_START_S, P_END_S, p_wave_signal);
+  ZeroPadded(one_beat_view_data, QRS_START_S, QRS_END_S, qrs_complex_signal);
+  ZeroPadded(one_beat_view_data, T_START_S, T_END_S, t_wave_signal);
+
+  Series10.Clear;
+  Series11.Clear;
+  Series12.Clear;
+  Series13.Clear;
+
+  main_beat_start_time := beat_start_index / fs;
+  for i := 0 to Length(one_beat_view_data) - 1 do
+  begin
+    plot_time := main_beat_start_time + (i / fs);
+
+    Series10.AddXY(plot_time, one_beat_view_data[i]);
+    Series11.AddXY(plot_time, p_wave_signal[i]);
+    Series12.AddXY(plot_time, qrs_complex_signal[i]);
+    Series13.AddXY(plot_time, t_wave_signal[i]);
+  end;
+end;
+
+procedure TForm2.ZeroPadded(const source_beat: TArray<Extended>;
+  startTime_s, endTime_s: Extended; out padded_segment: TArray<Extended>);
+var
+  j, seg_start_idx, seg_end_idx: Integer;
+begin
+  SetLength(padded_segment, Length(source_beat));
+  for j := 0 to Length(padded_segment) - 1 do
+  begin
+    padded_segment[j] := 0;
+  end;
+
+  seg_start_idx := Round(startTime_s * fs);
+  seg_end_idx   := Round(endTime_s * fs);
+
+  if seg_start_idx < 0 then
+  begin
+    seg_start_idx := 0;
+  end;
+  if seg_end_idx >= Length(source_beat) then
+  begin
+    seg_end_idx := Length(source_beat) - 1;
+  end;
+
+  if seg_start_idx < seg_end_idx then
+  begin
+    for j := seg_start_idx to seg_end_idx do
+    begin
+      padded_segment[j] := source_beat[j];
+    end;
+  end;
+end;
+
+procedure TForm2.RadioGroup1Click(Sender: TObject);
+begin
+  case RadioGroup1.ItemIndex of
+    0:
+    begin
+      Edit1.Enabled := True;
+      Edit4.Enabled := False;
+    end;
+    1:
+    begin
+      Edit1.Enabled := False;
+      Edit4.Enabled := True;
+    end;
+    2, 3:
+    begin
+      Edit1.Enabled := True;
+      Edit4.Enabled := True;
+    end;
+  end;
+end;
+
+procedure TForm2.RadioGroup2Click(Sender: TObject);
+begin
+  case RadioGroup2.ItemIndex of
+    0:
+    begin
+      Edit2.Enabled := True;
+      Edit3.Enabled := False;
+    end;
+    1:
+    begin
+      Edit2.Enabled := False;
+      Edit3.Enabled := True;
+    end;
+    2, 3:
+    begin
+      Edit2.Enabled := True;
+      Edit3.Enabled := True;
+    end;
+  end;
+end;
+
+end.
